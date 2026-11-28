@@ -1,3 +1,4 @@
+
 const config = {
   port: process.env.PORT || 3000,
 
@@ -7,7 +8,11 @@ const config = {
 
   webhookSecret: process.env.MP_WEBHOOK_SECRET,
 
-  baseUrl: process.env.BASE_URL || "https://pix-vending-machine.onrender.com"
+  databaseUrl: process.env.DATABASE_URL,
+
+  baseUrl:
+    process.env.BASE_URL ||
+    "https://pix-vending-machine.onrender.com"
 };
 
 module.exports = config;
