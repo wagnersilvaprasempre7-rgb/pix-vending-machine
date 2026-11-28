@@ -1,16 +1,18 @@
+
 {
-  "name": "maquina-de-venda-pix",
-  "version": "2.0.0",
-  "description": "Servidor VENDIBOX SMART PIX com Mercado Pago e ESP32",
-  "main": "servidor.js",
+  "name": "vendibox-smart-pix",
+  "version": "3.0.0",
+  "description": "VENDIBOX SMART PIX - Mercado Pago, PostgreSQL e ESP32",
+  "main": "server.js",
   "scripts": {
-    "start": "node servidor.js"
+    "start": "node server.js"
   },
   "dependencies": {
-  "cors": "^2.8.5",
-  "express": "^4.18.3",
-  "mercadopago": "^2.7.0",
-  "qrcode": "^1.5.4",
-  "uuid": "^9.0.1"
-}
+    "cors": "^2.8.5",
+    "express": "^4.18.3",
+    "mercadopago": "^2.7.0",
+    "qrcode": "^1.5.4",
+    "pg": "^8.13.1",
+    "uuid": "^9.0.1"
+  }
 }
