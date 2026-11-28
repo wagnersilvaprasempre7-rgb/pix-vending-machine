@@ -9,30 +9,49 @@ const portas = require("./portas");
 const produtos = require("./produtos");
 
 const { criarPix } = require("./mercadopago");
+
 const {
   consultarESP32,
   confirmarESP32
 } = require("./esp32");
+
 const { processarWebhook } = require("./webhook");
-const { pool, iniciarBanco } = require("./db");
+
+const {
+  pool,
+  iniciarBanco
+} = require("./db");
 
 const app = express();
+
+// ========================================
+// CONFIGURAÇÕES DO SERVIDOR
+// ========================================
 
 app.use(cors());
 app.use(express.json());
 app.use(express.static("public"));
 
-// Página inicial
+// ========================================
+// PÁGINA INICIAL
+// ========================================
+
 app.get("/", (req, res) => {
   res.send("Servidor VENDIBOX SMART PIX 3.0 funcionando!");
 });
 
-// Painel administrativo
+// ========================================
+// PAINEL ADMINISTRATIVO
+// ========================================
+
 app.get("/admin", (req, res) => {
   res.sendFile(__dirname + "/public/admin.html");
 });
 
-// Listagem das portas e produtos
+// ========================================
+// LISTAGEM DAS PORTAS E PRODUTOS
+// ========================================
+
 app.get("/portas", (req, res) => {
   Object.keys(produtos).forEach((id) => {
     if (portas[id]) {
@@ -44,7 +63,10 @@ app.get("/portas", (req, res) => {
   res.json(portas);
 });
 
-// Criar pagamento PIX
+// ========================================
+// CRIAR PAGAMENTO PIX
+// ========================================
+
 app.get("/pagar/:porta", async (req, res) => {
   try {
     const porta = String(req.params.porta);
@@ -63,10 +85,13 @@ app.get("/pagar/:porta", async (req, res) => {
     res.send(`
       <!DOCTYPE html>
       <html lang="pt-BR">
+
       <head>
         <meta charset="UTF-8">
         <meta name="viewport" content="width=device-width, initial-scale=1">
+
         <title>VENDIBOX - Porta ${porta}</title>
+
         <style>
           body {
             background: #050b14;
@@ -85,7 +110,9 @@ app.get("/pagar/:porta", async (req, res) => {
             box-shadow: 0 0 20px #00d9ff55;
           }
 
-          h1 { color: #00d9ff; }
+          h1 {
+            color: #00d9ff;
+          }
 
           img {
             width: 260px;
@@ -108,9 +135,13 @@ app.get("/pagar/:porta", async (req, res) => {
 
       <body>
         <div class="box">
+
           <h1>VENDIBOX SMART PIX</h1>
+
           <h2>Porta ${porta}</h2>
+
           <h3>${produto.nome}</h3>
+
           <h2>R$ ${Number(produto.valor).toFixed(2)}</h2>
 
           <p>Escaneie o QR Code PIX abaixo:</p>
@@ -128,6 +159,7 @@ app.get("/pagar/:porta", async (req, res) => {
             Após a confirmação do pagamento,
             a porta será liberada automaticamente.
           </p>
+
         </div>
       </body>
       </html>
@@ -135,17 +167,36 @@ app.get("/pagar/:porta", async (req, res) => {
 
   } catch (erro) {
     console.error("Erro ao gerar PIX:", erro.message);
-    res.status(500).send("Erro ao gerar PIX. Tente novamente.");
+
+    res.status(500).send(
+      "Erro ao gerar PIX. Tente novamente."
+    );
   }
 });
 
-// Webhook oficial do Mercado Pago
-// A validação e o registro no PostgreSQL ficam em webhook.js
+// ========================================
+// WEBHOOK OFICIAL DO MERCADO PAGO
+// ========================================
+
 app.post("/webhook-pix", processarWebhook);
 
-// Consulta de comandos pelo ESP32
+// ========================================
+// CONSULTA DE COMANDOS PELO ESP32
+// IMPORTANTE: ESTA ERA A ROTA QUE FALTAVA
+// ========================================
+
+app.get("/esp32", consultarESP32);
+
+// ========================================
+// CONFIRMAÇÃO ACK DO ESP32
+// ========================================
+
 app.post("/esp32/ack", confirmarESP32);
-// Liberação manual protegida por token
+
+// ========================================
+// LIBERAÇÃO MANUAL PROTEGIDA POR TOKEN
+// ========================================
+
 app.get("/liberar/:porta", async (req, res) => {
   try {
     const token = req.query.token;
@@ -164,41 +215,53 @@ app.get("/liberar/:porta", async (req, res) => {
       return res.status(404).send("Porta inexistente.");
     }
 
-    // Registra o comando no banco, não na memória.
-    const identificador = `MANUAL-${crypto.randomUUID()}`;
+    const identificador =
+      `MANUAL-${crypto.randomUUID()}`;
 
     await pool.query(
-      `INSERT INTO comandos_abertura (porta, pagamento_id)
+      `INSERT INTO comandos_abertura
+       (porta, pagamento_id)
        VALUES ($1, $2)`,
       [porta, identificador]
     );
 
-    console.log(`Liberação manual registrada para a porta ${porta}.`);
+    console.log(
+      `Liberação manual registrada para a porta ${porta}.`
+    );
 
-    res.json({
+    return res.json({
       sucesso: true,
       mensagem: `Comando de abertura registrado para a porta ${porta}.`,
       porta
     });
 
   } catch (erro) {
-    console.error("Erro na liberação manual:", erro.message);
-    res.status(500).json({
+    console.error(
+      "Erro na liberação manual:",
+      erro.message
+    );
+
+    return res.status(500).json({
       sucesso: false,
       erro: "Não foi possível registrar a liberação."
     });
   }
 });
 
-// Página de QR Codes das 30 portas
+// ========================================
+// QR CODES DAS 30 PORTAS
+// ========================================
+
 app.get("/qrcodes", async (req, res) => {
   try {
     let html = `
       <!DOCTYPE html>
       <html lang="pt-BR">
+
       <head>
         <meta charset="UTF-8">
         <meta name="viewport" content="width=device-width, initial-scale=1">
+
         <title>QR Codes VENDIBOX</title>
 
         <style>
@@ -216,10 +279,8 @@ app.get("/qrcodes", async (req, res) => {
 
           .grid {
             display: grid;
-            grid-template-columns: repeat(
-              auto-fill,
-              minmax(250px, 1fr)
-            );
+            grid-template-columns:
+              repeat(auto-fill, minmax(250px, 1fr));
             gap: 20px;
           }
 
@@ -247,23 +308,40 @@ app.get("/qrcodes", async (req, res) => {
       </head>
 
       <body>
+
         <h1>VENDIBOX SMART PIX</h1>
+
         <div class="grid">
     `;
 
     for (const porta of Object.keys(produtos)) {
       const produto = produtos[porta];
-      const url = `${config.baseUrl}/pagar/${porta}`;
+
+      const url =
+        `${config.baseUrl}/pagar/${porta}`;
+
       const qr = await QRCode.toDataURL(url);
 
       html += `
         <div class="card">
+
           <h2>Porta ${porta}</h2>
+
           <h3>${produto.nome}</h3>
-          <h2>R$ ${Number(produto.valor).toFixed(2)}</h2>
-          <img src="${qr}" alt="QR Code da porta ${porta}">
+
+          <h2>
+            R$ ${Number(produto.valor).toFixed(2)}
+          </h2>
+
+          <img
+            src="${qr}"
+            alt="QR Code da porta ${porta}"
+          >
+
           <br><br>
+
           <a href="${url}">${url}</a>
+
         </div>
       `;
     }
@@ -274,29 +352,43 @@ app.get("/qrcodes", async (req, res) => {
       </html>
     `;
 
-    res.send(html);
+    return res.send(html);
 
   } catch (erro) {
-    console.error("Erro ao gerar QR Codes:", erro.message);
-    res.status(500).send("Erro ao gerar os QR Codes.");
+    console.error(
+      "Erro ao gerar QR Codes:",
+      erro.message
+    );
+
+    return res.status(500).send(
+      "Erro ao gerar os QR Codes."
+    );
   }
 });
 
-// Inicialização: banco primeiro, servidor depois
+// ========================================
+// INICIALIZAÇÃO DO SERVIDOR
+// ========================================
+
 async function iniciarServidor() {
   try {
     await iniciarBanco();
 
     app.listen(config.port, () => {
       console.log("==================================");
-      console.log("VENDIBOX SMART PIX 3.0 iniciado");
+      console.log("VENDIBOX SMART PIX 3.0 INICIADO");
       console.log("PostgreSQL conectado");
+      console.log("Rotas ESP32 e ACK habilitadas");
       console.log(`Porta HTTP: ${config.port}`);
       console.log("==================================");
     });
 
   } catch (erro) {
-    console.error("Falha ao iniciar VENDIBOX:", erro.message);
+    console.error(
+      "Falha ao iniciar VENDIBOX:",
+      erro.message
+    );
+
     process.exit(1);
   }
 }
