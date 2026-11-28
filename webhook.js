@@ -1,72 +1,11 @@
 
-const crypto = require("crypto");
-const config = require("./config");
 const { pool } = require("./db");
 const { consultarPagamento } = require("./mercadopago");
-
-function validarAssinatura(req) {
-  const secret = config.webhookSecret;
-
-  if (!secret) {
-    console.error("MP_WEBHOOK_SECRET não configurado.");
-    return false;
-  }
-
-  const signature = req.headers["x-signature"];
-  const requestId = req.headers["x-request-id"];
- const dataId = req.query["data.id"] || req.body?.data?.id || req.query.id;
-
-  if (!signature || !requestId || !dataId) {
-    return false;
-  }
-
-  let timestamp = "";
-  let receivedHash = "";
-
-  for (const part of signature.split(",")) {
-    const [key, ...valueParts] = part.trim().split("=");
-    const value = valueParts.join("=");
-
-    if (key === "ts") timestamp = value;
-    if (key === "v1") receivedHash = value;
-  }
-
-  if (!timestamp || !receivedHash) return false;
-
-  const manifest =
-    `id:${String(dataId).toLowerCase()};` +
-    `request-id:${requestId};` +
-    `ts:${timestamp};`;
-
-  const expectedHash = crypto
-    .createHmac("sha256", secret)
-    .update(manifest)
-    .digest("hex");
-
-  try {
-    const received = Buffer.from(receivedHash, "hex");
-    const expected = Buffer.from(expectedHash, "hex");
-
-    return (
-      received.length === expected.length &&
-      crypto.timingSafeEqual(received, expected)
-    );
-  } catch {
-    return false;
-  }
-}
+const produtos = require("./produtos");
 
 async function processarWebhook(req, res) {
   try {
     console.log("Notificação do Mercado Pago recebida.");
-
-    if (!validarAssinatura(req)) {
-      console.error("Assinatura do webhook inválida ou ausente.");
-      return res.status(401).json({
-        recebido: false,
-        erro: "Assinatura inválida"
-      });
-    }
 
     const paymentId =
       req.body?.data?.id ||
@@ -74,15 +13,18 @@ async function processarWebhook(req, res) {
       req.query.id;
 
     if (!paymentId) {
+      console.log("Notificação sem ID de pagamento.");
       return res.status(200).json({ recebido: true });
     }
 
+    // Confirma o pagamento diretamente na API do Mercado Pago.
     const pagamento = await consultarPagamento(paymentId);
 
-    console.log("Pagamento:", pagamento.id);
+    console.log("ID:", pagamento.id);
     console.log("Status:", pagamento.status);
     console.log("Referência:", pagamento.external_reference);
 
+    // Somente pagamentos aprovados podem liberar portas.
     if (pagamento.status !== "approved") {
       return res.status(200).json({
         recebido: true,
@@ -90,43 +32,80 @@ async function processarWebhook(req, res) {
       });
     }
 
+    // Confere se o pagamento foi feito por PIX.
+    if (pagamento.payment_method_id !== "pix") {
+      console.log("Pagamento não realizado por PIX.");
+      return res.status(200).json({
+        recebido: true,
+        erro: "Método de pagamento inválido"
+      });
+    }
+
+    // Identifica a porta vinculada ao pagamento.
     const referencia = pagamento.external_reference || "";
     const correspondencia = referencia.match(/^PORTA_(\d{1,2})$/);
 
     if (!correspondencia) {
-      console.error("Referência de porta inválida:", referencia);
+      console.log("Referência inválida:", referencia);
       return res.status(200).json({
         recebido: true,
-        erro: "Referência de porta inválida"
+        erro: "Referência inválida"
       });
     }
 
     const porta = Number(correspondencia[1]);
+    const produto = produtos[porta];
 
-    if (porta < 1 || porta > 30) {
+    if (!produto || porta < 1 || porta > 30) {
       return res.status(200).json({
         recebido: true,
-        erro: "Número de porta inválido"
+        erro: "Porta ou produto não cadastrado"
       });
     }
 
-    await pool.query(
+    // Confere o valor efetivamente pago com o preço cadastrado.
+    const valorPago = Number(pagamento.transaction_amount);
+    const valorEsperado = Number(produto.valor);
+
+    if (
+      !Number.isFinite(valorPago) ||
+      Math.abs(valorPago - valorEsperado) > 0.01
+    ) {
+      console.log("Valor do pagamento não confere.");
+      return res.status(200).json({
+        recebido: true,
+        erro: "Valor do pagamento diferente do produto"
+      });
+    }
+
+    // Registra o comando no banco, sem duplicar o pagamento.
+    const resultado = await pool.query(
       `INSERT INTO comandos_abertura (porta, pagamento_id)
        VALUES ($1, $2)
-       ON CONFLICT (pagamento_id) DO NOTHING`,
+       ON CONFLICT (pagamento_id) DO NOTHING
+       RETURNING id`,
       [porta, String(pagamento.id)]
     );
 
-    console.log(`Comando registrado no PostgreSQL para a porta ${porta}.`);
+    if (resultado.rowCount === 0) {
+      console.log("Pagamento já registrado anteriormente.");
+    } else {
+      console.log(
+        `Pagamento aprovado. Comando registrado para a porta ${porta}.`
+      );
+    }
 
     return res.status(200).json({
       recebido: true,
       pagamento: String(pagamento.id),
+      status: pagamento.status,
       porta,
-      liberacaoRegistrada: true
+      liberacaoRegistrada: true,
+      comandoNovo: resultado.rowCount > 0
     });
+
   } catch (erro) {
-    console.error("Erro ao processar webhook:", erro.message);
+    console.error("Erro no webhook:", erro.message);
 
     return res.status(500).json({
       recebido: false,
@@ -136,7 +115,6 @@ async function processarWebhook(req, res) {
 }
 
 module.exports = {
-  processarWebhook,
-  validarAssinatura
+  processarWebhook
 };
 
