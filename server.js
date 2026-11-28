@@ -9,7 +9,10 @@ const portas = require("./portas");
 const produtos = require("./produtos");
 
 const { criarPix } = require("./mercadopago");
-const { consultarESP32 } = require("./esp32");
+const {
+  consultarESP32,
+  confirmarESP32
+} = require("./esp32");
 const { processarWebhook } = require("./webhook");
 const { pool, iniciarBanco } = require("./db");
 
