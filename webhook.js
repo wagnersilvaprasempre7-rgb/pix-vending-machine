@@ -14,7 +14,7 @@ function validarAssinatura(req) {
 
   const signature = req.headers["x-signature"];
   const requestId = req.headers["x-request-id"];
-  const dataId = req.body?.data?.id || req.query["data.id"] || req.query.id;
+ const dataId = req.query["data.id"] || req.body?.data?.id || req.query.id;
 
   if (!signature || !requestId || !dataId) {
     return false;
