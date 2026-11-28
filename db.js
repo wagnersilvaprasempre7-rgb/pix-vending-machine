@@ -29,11 +29,33 @@ async function iniciarBanco() {
     );
   `);
 
+  await pool.query(`
+    ALTER TABLE comandos_abertura
+    ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'pending';
+  `);
+
+  await pool.query(`
+    ALTER TABLE comandos_abertura
+    ADD COLUMN IF NOT EXISTS reservado_ate TIMESTAMPTZ;
+  `);
+
+  await pool.query(`
+    ALTER TABLE comandos_abertura
+    ADD COLUMN IF NOT EXISTS concluido_em TIMESTAMPTZ;
+  `);
+
+  await pool.query(`
+    CREATE INDEX IF NOT EXISTS idx_comandos_porta_status
+    ON comandos_abertura (porta, status, criado_em);
+  `);
+
   console.log("PostgreSQL conectado.");
   console.log("Tabela comandos_abertura verificada.");
+  console.log("Sistema de confirmação ACK habilitado.");
 }
 
 module.exports = {
   pool,
   iniciarBanco
 };
+
