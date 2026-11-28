@@ -25,8 +25,6 @@ async function consultarESP32(req, res) {
       });
     }
 
-    // Retira um único comando pendente dessa porta.
-    // A operação é atômica no PostgreSQL.
     const resultado = await pool.query(
       `DELETE FROM comandos_abertura
        WHERE id = (
@@ -59,6 +57,7 @@ async function consultarESP32(req, res) {
       porta: comando.porta,
       pagamento: comando.pagamento_id
     });
+
   } catch (erro) {
     console.error("Erro na consulta do ESP32:", erro.message);
 
