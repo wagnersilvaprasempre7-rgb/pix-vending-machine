@@ -144,8 +144,7 @@ app.get("/pagar/:porta", async (req, res) => {
 app.post("/webhook-pix", processarWebhook);
 
 // Consulta de comandos pelo ESP32
-app.get("/esp32", consultarESP32);
-
+app.post("/esp32/ack", confirmarESP32);
 // Liberação manual protegida por token
 app.get("/liberar/:porta", async (req, res) => {
   try {
