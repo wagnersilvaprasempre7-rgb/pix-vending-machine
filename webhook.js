@@ -1,60 +1,77 @@
+
 const crypto = require("crypto");
-const portas = require("./portas");
 const config = require("./config");
+const { pool } = require("./db");
 const { consultarPagamento } = require("./mercadopago");
 
 function validarAssinatura(req) {
   const secret = config.webhookSecret;
 
-  if (!secret) return true;
+  if (!secret) {
+    console.error("MP_WEBHOOK_SECRET não configurado.");
+    return false;
+  }
 
   const signature = req.headers["x-signature"];
   const requestId = req.headers["x-request-id"];
+  const dataId = req.body?.data?.id || req.query["data.id"] || req.query.id;
 
-  if (!signature || !requestId) {
-    console.log("Webhook sem assinatura. Continuando para teste.");
-    return true;
+  if (!signature || !requestId || !dataId) {
+    return false;
   }
 
-  const dataId = req.body?.data?.id;
+  let timestamp = "";
+  let receivedHash = "";
 
-  if (!dataId) return true;
+  for (const part of signature.split(",")) {
+    const [key, ...valueParts] = part.trim().split("=");
+    const value = valueParts.join("=");
 
-  const parts = signature.split(",");
+    if (key === "ts") timestamp = value;
+    if (key === "v1") receivedHash = value;
+  }
 
-  let ts = "";
-  let hash = "";
+  if (!timestamp || !receivedHash) return false;
 
-  parts.forEach((part) => {
-    const [key, value] = part.split("=");
-    if (key && value) {
-      if (key.trim() === "ts") ts = value.trim();
-      if (key.trim() === "v1") hash = value.trim();
-    }
-  });
+  const manifest =
+    `id:${String(dataId).toLowerCase()};` +
+    `request-id:${requestId};` +
+    `ts:${timestamp};`;
 
-  const manifest = `id:${dataId};request-id:${requestId};ts:${ts};`;
-
-  const hmac = crypto
+  const expectedHash = crypto
     .createHmac("sha256", secret)
     .update(manifest)
     .digest("hex");
 
-  return hmac === hash;
+  try {
+    const received = Buffer.from(receivedHash, "hex");
+    const expected = Buffer.from(expectedHash, "hex");
+
+    return (
+      received.length === expected.length &&
+      crypto.timingSafeEqual(received, expected)
+    );
+  } catch {
+    return false;
+  }
 }
 
 async function processarWebhook(req, res) {
   try {
-    console.log("Webhook recebido:", req.body);
+    console.log("Notificação do Mercado Pago recebida.");
 
-    const assinaturaValida = validarAssinatura(req);
-
-    if (!assinaturaValida) {
-      console.log("Assinatura inválida");
-      return res.status(401).json({ erro: "Assinatura inválida" });
+    if (!validarAssinatura(req)) {
+      console.error("Assinatura do webhook inválida ou ausente.");
+      return res.status(401).json({
+        recebido: false,
+        erro: "Assinatura inválida"
+      });
     }
 
-    const paymentId = req.body?.data?.id || req.query.id;
+    const paymentId =
+      req.body?.data?.id ||
+      req.query["data.id"] ||
+      req.query.id;
 
     if (!paymentId) {
       return res.status(200).json({ recebido: true });
@@ -62,46 +79,64 @@ async function processarWebhook(req, res) {
 
     const pagamento = await consultarPagamento(paymentId);
 
-    console.log("Status do pagamento:", pagamento.status);
+    console.log("Pagamento:", pagamento.id);
+    console.log("Status:", pagamento.status);
     console.log("Referência:", pagamento.external_reference);
 
-    if (pagamento.status === "approved") {
-      const referencia = pagamento.external_reference;
-
-      if (referencia && referencia.startsWith("PORTA_")) {
-        const porta = referencia.replace("PORTA_", "");
-
-        if (portas[porta]) {
-          portas[porta].aberta = true;
-
-          console.log(`Pagamento aprovado. Porta ${porta} liberada.`);
-
-          return res.status(200).json({
-            recebido: true,
-            pagamento: pagamento.id,
-            porta,
-            liberada: true
-          });
-        }
-      }
+    if (pagamento.status !== "approved") {
+      return res.status(200).json({
+        recebido: true,
+        status: pagamento.status
+      });
     }
 
-    res.status(200).json({
+    const referencia = pagamento.external_reference || "";
+    const correspondencia = referencia.match(/^PORTA_(\d{1,2})$/);
+
+    if (!correspondencia) {
+      console.error("Referência de porta inválida:", referencia);
+      return res.status(200).json({
+        recebido: true,
+        erro: "Referência de porta inválida"
+      });
+    }
+
+    const porta = Number(correspondencia[1]);
+
+    if (porta < 1 || porta > 30) {
+      return res.status(200).json({
+        recebido: true,
+        erro: "Número de porta inválido"
+      });
+    }
+
+    await pool.query(
+      `INSERT INTO comandos_abertura (porta, pagamento_id)
+       VALUES ($1, $2)
+       ON CONFLICT (pagamento_id) DO NOTHING`,
+      [porta, String(pagamento.id)]
+    );
+
+    console.log(`Comando registrado no PostgreSQL para a porta ${porta}.`);
+
+    return res.status(200).json({
       recebido: true,
-      status: pagamento.status
+      pagamento: String(pagamento.id),
+      porta,
+      liberacaoRegistrada: true
     });
-
   } catch (erro) {
-    console.log("Erro no webhook:", erro.message);
+    console.error("Erro ao processar webhook:", erro.message);
 
-    res.status(200).json({
-      recebido: true,
-      erro: erro.message
+    return res.status(500).json({
+      recebido: false,
+      erro: "Erro interno ao processar notificação"
     });
   }
 }
 
 module.exports = {
-  processarWebhook
+  processarWebhook,
+  validarAssinatura
 };
-};
+
